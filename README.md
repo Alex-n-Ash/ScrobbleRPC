@@ -21,7 +21,7 @@ ScrobbleRPC is a port of the [MusicRichPresence](https://github.com/Equicord/Equ
 
 Closing the settings window leaves ScrobbleRPC running in the tray. To stop it and clear your presence, use **Quit** in the flyout or the right-click menu.
 
-Settings are stored in `%APPDATA%\ScrobbleRPC\config.toml`. The log is next to it in `scrobblerpc.log`, with the previous run's log in `scrobblerpc.previous.log`. The file can also be edited by hand; changes are picked up automatically.
+Settings are stored in `%APPDATA%\ScrobbleRPC\config.toml`. The log is next to it in `scrobblerpc.log`, with the previous run's log in `scrobblerpc.previous.log`. The settings file can also be edited by hand, and changes are picked up automatically.
 
 Requires Windows 10 or 11 with the Microsoft Edge WebView2 runtime, which is preinstalled on Windows 11 and on up-to-date Windows 10.
 
