@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::config::{self, Config};
 use crate::discord::{self, DiscordIpc};
 use crate::presence::build_activity;
-use crate::scrobbler::{self, Scrobbler, TrackData};
+use crate::scrobbler::{self, NowPlaying, Scrobbler, TrackData};
 
 pub enum Command {
     Reload,
@@ -73,6 +73,7 @@ pub struct Worker<F: Fn(Snapshot)> {
     paused: bool,
     spotify: SpotifyDetector,
     app_names: HashMap<String, Option<String>>,
+    staleness: StaleTracker,
     report: F,
     last: Option<Snapshot>,
 }
@@ -91,6 +92,7 @@ impl<F: Fn(Snapshot)> Worker<F> {
             paused: false,
             spotify: SpotifyDetector::new(),
             app_names: HashMap::new(),
+            staleness: StaleTracker::default(),
             report,
             last: None,
         };
@@ -199,7 +201,35 @@ impl<F: Fn(Snapshot)> Worker<F> {
             );
         }
 
-        match self.scrobbler.now_playing() {
+        let now_playing = self.scrobbler.now_playing();
+        let now_playing = match now_playing {
+            Ok(Some(np)) => {
+                let unchanged_for = self.staleness.observe(&np, Instant::now());
+                match stale_limit(np.duration, self.cfg.stale_after_minutes) {
+                    Some(limit) if unchanged_for > limit => {
+                        let minutes = unchanged_for.as_secs() / 60;
+                        log::info!(
+                            "Ignoring \"{} – {}\": still \"now playing\" with no new scrobbles after {minutes} min",
+                            np.track.artist,
+                            np.track.name
+                        );
+                        return self.finish(
+                            None,
+                            State::Idle,
+                            "Nothing playing (paused or stopped?)".into(),
+                            None,
+                        );
+                    }
+                    _ => Ok(Some(np.track)),
+                }
+            }
+            other => {
+                self.staleness.reset();
+                other.map(|_| None)
+            }
+        };
+
+        match now_playing {
             Ok(Some(track)) => {
                 let activity = build_activity(&self.cfg, self.scrobbler.as_ref(), &track);
                 self.finish(
@@ -278,6 +308,48 @@ impl<F: Fn(Snapshot)> Worker<F> {
     }
 }
 
+/// Notices a "now playing" track that never goes away. Last.fm and ListenBrainz keep a
+/// track marked as playing after the player pauses or stops, sometimes for hours.
+#[derive(Default)]
+struct StaleTracker {
+    /// The track (and latest scrobble) last seen, and since when
+    current: Option<(String, Option<String>, Instant)>,
+}
+
+impl StaleTracker {
+    /// Records what's playing now and returns how long it has been unchanged: same track,
+    /// and no new scrobble in the meantime (repeating a song scrobbles it again).
+    fn observe(&mut self, np: &NowPlaying, now: Instant) -> Duration {
+        let key = format!("{}\0{}\0{}", np.track.artist, np.track.name, np.track.album);
+        match &self.current {
+            Some((k, marker, since)) if *k == key && *marker == np.scrobble_marker => {
+                now.saturating_duration_since(*since)
+            }
+            _ => {
+                self.current = Some((key, np.scrobble_marker.clone(), now));
+                Duration::ZERO
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.current = None;
+    }
+}
+
+/// How long a track may stay unchanged before it's treated as stale, or `None` for never.
+/// Uses the track's length (plus some slack for buffering and skipping back) when the
+/// service knows it, and the configured timeout otherwise.
+fn stale_limit(duration: Option<Duration>, stale_after_minutes: u64) -> Option<Duration> {
+    if stale_after_minutes == 0 {
+        return None;
+    }
+    Some(match duration {
+        Some(d) => d + Duration::from_secs(3 * 60),
+        None => Duration::from_secs(stale_after_minutes * 60),
+    })
+}
+
 /// The innermost cause of an error, on one short line.
 pub fn short_error(e: &anyhow::Error) -> String {
     let s = e.root_cause().to_string();
@@ -317,5 +389,76 @@ impl SpotifyDetector {
             let name = p.name().to_string_lossy().to_ascii_lowercase();
             name == "spotify.exe" || name == "spotify"
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn np(name: &str, marker: Option<&str>) -> NowPlaying {
+        NowPlaying {
+            track: TrackData {
+                name: name.into(),
+                artist: "Jonathan Coulton".into(),
+                ..Default::default()
+            },
+            duration: None,
+            scrobble_marker: marker.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn same_track_without_new_scrobbles_ages() {
+        let t0 = Instant::now();
+        let mut s = StaleTracker::default();
+        assert_eq!(
+            s.observe(&np("Still Alive", Some("100")), t0),
+            Duration::ZERO
+        );
+        let later = t0 + Duration::from_secs(4 * 60 * 60);
+        assert_eq!(
+            s.observe(&np("Still Alive", Some("100")), later),
+            Duration::from_secs(4 * 60 * 60)
+        );
+    }
+
+    #[test]
+    fn new_track_or_new_scrobble_resets() {
+        let t0 = Instant::now();
+        let mut s = StaleTracker::default();
+        s.observe(&np("Still Alive", Some("100")), t0);
+        let t1 = t0 + Duration::from_secs(600);
+        // On repeat: same track, but it was scrobbled again
+        assert_eq!(
+            s.observe(&np("Still Alive", Some("200")), t1),
+            Duration::ZERO
+        );
+        assert_eq!(
+            s.observe(
+                &np("Code Monkey", Some("200")),
+                t1 + Duration::from_secs(60)
+            ),
+            Duration::ZERO
+        );
+        s.reset();
+        assert_eq!(
+            s.observe(
+                &np("Code Monkey", Some("200")),
+                t1 + Duration::from_secs(120)
+            ),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn limits() {
+        assert_eq!(stale_limit(None, 15), Some(Duration::from_secs(15 * 60)));
+        assert_eq!(
+            stale_limit(Some(Duration::from_secs(200)), 15),
+            Some(Duration::from_secs(380))
+        );
+        assert_eq!(stale_limit(Some(Duration::from_secs(200)), 0), None);
+        assert_eq!(stale_limit(None, 0), None);
     }
 }

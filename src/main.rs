@@ -413,10 +413,18 @@ impl App {
 
     fn quit(&mut self, flow: &mut ControlFlow) {
         let _ = self.tx.send(Command::Quit);
-        // Let the worker clear the presence before exiting
+        // Give the worker a moment to clear the presence, but never hang on it: once the
+        // process exits, its Discord connection closes and Discord clears the presence anyway.
         if let Some(w) = self.worker.take() {
-            let _ = w.join();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !w.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            if !w.is_finished() {
+                log::warn!("Worker didn't stop in time; exiting anyway");
+            }
         }
+        log::info!("Quitting");
         self.flyout = None;
         self.settings = None;
         self.tray = None;
@@ -450,13 +458,13 @@ fn test_connection(cfg: serde_json::Result<Config>) -> Value {
     }
     let mut s = scrobbler::from_config(&cfg);
     match s.now_playing() {
-        Ok(Some(t)) => reply(
+        Ok(Some(np)) => reply(
             true,
             format!(
                 "Connected to {}. Now playing: {} – {}",
                 s.name(),
-                t.artist,
-                t.name
+                np.track.artist,
+                np.track.name
             ),
         ),
         Ok(None) => reply(
@@ -529,7 +537,10 @@ fn init_logging() {
         .unwrap_or_else(|b| b)
         .build();
 
-    match File::create(config::log_path()) {
+    // Keep the previous session's log, so a problem can still be looked at after a restart.
+    let log = config::log_path();
+    let _ = std::fs::rename(&log, log.with_extension("previous.log"));
+    match File::create(&log) {
         Ok(file) => {
             let mut loggers: Vec<Box<dyn simplelog::SharedLogger>> =
                 vec![WriteLogger::new(level, config.clone(), file)];

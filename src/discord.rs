@@ -3,8 +3,9 @@
 //!
 //! Each message is a frame: opcode (u32 LE), payload length (u32 LE), JSON payload.
 
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -15,8 +16,57 @@ const OP_CLOSE: u32 = 2;
 const OP_PING: u32 = 3;
 const OP_PONG: u32 = 4;
 
-trait Stream: Read + Write + Send {}
-impl<T: Read + Write + Send> Stream for T {}
+/// How long to wait for Discord to answer before giving up on the connection.
+/// Without a limit a stuck Discord would block the worker, and with it quitting.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+
+trait Stream: Read + Write + Send {
+    /// Waits until data can be read, up to `timeout`. Returns false on timeout.
+    fn wait_readable(&self, timeout: Duration) -> io::Result<bool>;
+}
+
+#[cfg(windows)]
+impl Stream for std::fs::File {
+    fn wait_readable(&self, timeout: Duration) -> io::Result<bool> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+        // The pipe is opened for blocking I/O, which has no read timeout, so poll instead.
+        let deadline = Instant::now() + timeout;
+        loop {
+            let mut available = 0u32;
+            let ok = unsafe {
+                PeekNamedPipe(
+                    self.as_raw_handle() as _,
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null_mut(),
+                    &mut available,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error()); // pipe closed
+            }
+            if available > 0 {
+                return Ok(true);
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Stream for std::os::unix::net::UnixStream {
+    fn wait_readable(&self, timeout: Duration) -> io::Result<bool> {
+        // Reads have a timeout set on the socket itself
+        self.set_read_timeout(Some(timeout))?;
+        Ok(true)
+    }
+}
 
 pub struct DiscordIpc {
     stream: Box<dyn Stream>,
@@ -63,7 +113,14 @@ impl DiscordIpc {
             &json!({ "cmd": "SET_ACTIVITY", "args": args, "nonce": nonce }),
         )?;
 
+        let deadline = Instant::now() + REPLY_TIMEOUT;
         loop {
+            if Instant::now() >= deadline {
+                bail!(
+                    "Discord didn't answer within {} seconds",
+                    REPLY_TIMEOUT.as_secs()
+                );
+            }
             let (op, payload) = self.recv()?;
             match op {
                 OP_PING => self.send(OP_PONG, &payload)?,
@@ -97,6 +154,16 @@ impl DiscordIpc {
     }
 
     fn recv(&mut self) -> Result<(u32, Value)> {
+        if !self
+            .stream
+            .wait_readable(REPLY_TIMEOUT)
+            .context("reading from Discord IPC")?
+        {
+            bail!(
+                "Discord didn't answer within {} seconds",
+                REPLY_TIMEOUT.as_secs()
+            );
+        }
         let mut header = [0u8; 8];
         self.stream
             .read_exact(&mut header)
@@ -143,7 +210,6 @@ fn open_socket() -> Result<Box<dyn Stream>> {
 fn open_socket() -> Result<Box<dyn Stream>> {
     use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
-    use std::time::Duration;
 
     let base = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
         .iter()
@@ -160,7 +226,7 @@ fn open_socket() -> Result<Box<dyn Stream>> {
     for dir in &dirs {
         for i in 0..10 {
             if let Ok(stream) = UnixStream::connect(dir.join(format!("discord-ipc-{i}"))) {
-                stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+                stream.set_read_timeout(Some(REPLY_TIMEOUT))?;
                 return Ok(Box::new(stream));
             }
         }

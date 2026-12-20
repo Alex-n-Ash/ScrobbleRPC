@@ -2,7 +2,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use scraper::{Html, Selector};
 use serde_json::Value;
 
-use super::{Scrobbler, TrackData, encode_segment, http_agent};
+use std::time::Duration;
+
+use super::{NowPlaying, Scrobbler, TrackData, TtlMap, encode_segment, http_agent};
 use crate::config::Config;
 
 /// Last.fm error code: the user has their recent listening set to private
@@ -14,6 +16,8 @@ pub struct LastFm {
     api_key: String,
     /// Set once the API key turns out to be rate limited or invalid, after which we scrape instead.
     api_key_unusable: bool,
+    /// Track lengths from track.getInfo, keyed by "artist\0track"
+    durations: TtlMap<String, Option<Duration>>,
 }
 
 impl LastFm {
@@ -23,10 +27,11 @@ impl LastFm {
             username: cfg.username.clone(),
             api_key: cfg.lastfm_api_key.clone(),
             api_key_unusable: false,
+            durations: TtlMap::new(Duration::from_secs(6 * 60 * 60)),
         }
     }
 
-    fn fetch_from_api(&mut self) -> Result<Option<Option<TrackData>>> {
+    fn fetch_from_api(&mut self) -> Result<Option<Option<NowPlaying>>> {
         let res = self
             .agent
             .get("https://ws.audioscrobbler.com/2.0/")
@@ -49,10 +54,37 @@ impl LastFm {
             }
             Err(e) => return Err(e.into()),
         };
-        Ok(Some(parse_api_response(&json)?))
+        let mut now = parse_api_response(&json)?;
+        if let Some(np) = &mut now {
+            np.duration = self.duration(&np.track);
+        }
+        Ok(Some(now))
     }
 
-    fn scrape(&self) -> Result<Option<TrackData>> {
+    /// Track length from track.getInfo. Last.fm often doesn't know it (reports 0).
+    fn duration(&mut self, track: &TrackData) -> Option<Duration> {
+        let key = format!("{}\0{}", track.artist, track.name);
+        if let Some(cached) = self.durations.get(&key) {
+            return cached;
+        }
+        let json: Option<Value> = self
+            .agent
+            .get("https://ws.audioscrobbler.com/2.0/")
+            .query("method", "track.getInfo")
+            .query("api_key", &self.api_key)
+            .query("artist", &track.artist)
+            .query("track", &track.name)
+            .query("autocorrect", "0")
+            .query("format", "json")
+            .call()
+            .ok()
+            .and_then(|r| r.into_json().ok());
+        let duration = json.and_then(|j| parse_duration_ms(&j["track"]["duration"]));
+        self.durations.insert(key, duration);
+        duration
+    }
+
+    fn scrape(&self) -> Result<Option<NowPlaying>> {
         if !is_valid_username(&self.username) {
             bail!("Invalid Last.fm username");
         }
@@ -97,7 +129,7 @@ impl Scrobbler for LastFm {
         "lastfm"
     }
 
-    fn now_playing(&mut self) -> Result<Option<TrackData>> {
+    fn now_playing(&mut self) -> Result<Option<NowPlaying>> {
         if !self.api_key.is_empty() && !self.api_key_unusable {
             match self.fetch_from_api()? {
                 Some(track) => return Ok(track),
@@ -130,7 +162,13 @@ fn music_url(path: &[&str]) -> String {
     format!("https://www.last.fm/music/{}", segs.join("/"))
 }
 
-fn parse_api_response(json: &Value) -> Result<Option<TrackData>> {
+/// A duration in milliseconds, given as a number or a string; 0 means unknown.
+fn parse_duration_ms(v: &Value) -> Option<Duration> {
+    let ms = v.as_u64().or_else(|| v.as_str()?.parse().ok())?;
+    (ms > 0).then(|| Duration::from_millis(ms))
+}
+
+fn parse_api_response(json: &Value) -> Result<Option<NowPlaying>> {
     if let Some(code) = json.get("error") {
         bail!("Last.fm API error {code}: {}", json["message"]);
     }
@@ -145,6 +183,11 @@ fn parse_api_response(json: &Value) -> Result<Option<TrackData>> {
     if track["@attr"]["nowplaying"] != "true" {
         return Ok(None);
     }
+    // The newest real scrobble (the now playing entry has no date)
+    let scrobble_marker = tracks
+        .as_array()
+        .and_then(|ts| ts.iter().find_map(|t| t["date"]["uts"].as_str()))
+        .map(str::to_owned);
 
     let text = |v: &Value| v["#text"].as_str().unwrap_or_default().to_owned();
     let name = track["name"]
@@ -160,7 +203,7 @@ fn parse_api_response(json: &Value) -> Result<Option<TrackData>> {
         .map(text)
         .filter(|s| !s.is_empty());
 
-    Ok(Some(TrackData {
+    let track = TrackData {
         track_url: track["url"].as_str().map(str::to_owned),
         artist_url: (!artist.is_empty()).then(|| music_url(&[&artist])),
         album_url: (!album.is_empty()).then(|| music_url(&[&artist, &album])),
@@ -173,10 +216,15 @@ fn parse_api_response(json: &Value) -> Result<Option<TrackData>> {
         album,
         image_url,
         service_name: None,
+    };
+    Ok(Some(NowPlaying {
+        track,
+        duration: None,
+        scrobble_marker,
     }))
 }
 
-fn parse_recent_tracks_html(html: &str) -> Result<Option<TrackData>> {
+fn parse_recent_tracks_html(html: &str) -> Result<Option<NowPlaying>> {
     let sel = |s: &str| Selector::parse(s).unwrap();
     let doc = Html::parse_fragment(html);
 
@@ -214,7 +262,17 @@ fn parse_recent_tracks_html(html: &str) -> Result<Option<TrackData>> {
         Some(u.to_string())
     });
 
-    Ok(Some(TrackData {
+    // The newest scrobble's absolute time, e.g. "Sunday 20 Dec 2026, 1:03am". Only used to
+    // notice that a new scrobble happened, so the format doesn't matter.
+    let scrobble_marker = chartlist
+        .select(&sel(
+            ".chartlist-row:not(.chartlist-row--now-scrobbling) .chartlist-timestamp [title]",
+        ))
+        .next()
+        .and_then(|e| e.attr("title"))
+        .map(str::to_owned);
+
+    let track = TrackData {
         name: attr(name, "title"),
         album: attr(img, "alt"),
         artist: attr(artist, "title"),
@@ -223,6 +281,11 @@ fn parse_recent_tracks_html(html: &str) -> Result<Option<TrackData>> {
         artist_url: absolute(artist.and_then(|e| e.attr("href"))),
         image_url,
         service_name: None,
+    };
+    Ok(Some(NowPlaying {
+        track,
+        duration: None,
+        scrobble_marker,
     }))
 }
 
@@ -243,10 +306,18 @@ mod tests {
             <td class="chartlist-name"><a href="/music/Daft+Punk/_/One+More+Time" title="One More Time">One More Time</a></td>
             <td class="chartlist-artist"><a href="/music/Daft+Punk" title="Daft Punk">Daft Punk</a></td>
           </tr>
-          <tr class="chartlist-row"></tr>
+          <tr class="chartlist-row">
+            <td class="chartlist-name"><a href="/music/Daft+Punk/_/Aerodynamic" title="Aerodynamic">Aerodynamic</a></td>
+            <td class="chartlist-timestamp"><span title="Sunday 20 Dec 2026, 1:03am">5 minutes ago</span></td>
+          </tr>
         </tbody></table></section>"#;
 
-        let t = parse_recent_tracks_html(html).unwrap().unwrap();
+        let np = parse_recent_tracks_html(html).unwrap().unwrap();
+        assert_eq!(
+            np.scrobble_marker.as_deref(),
+            Some("Sunday 20 Dec 2026, 1:03am")
+        );
+        let t = np.track;
         assert_eq!(t.name, "One More Time");
         assert_eq!(t.artist, "Daft Punk");
         assert_eq!(t.album, "Discovery");
@@ -278,10 +349,13 @@ mod tests {
             "artist":{"#text":"AC/DC"},"name":"Thunderstruck","album":{"#text":"The Razors Edge"},
             "url":"https://www.last.fm/music/AC%2FDC/_/Thunderstruck",
             "image":[{"size":"small","#text":"s.png"},{"size":"large","#text":"l.png"}],
-            "@attr":{"nowplaying":"true"}}]}}"##,
+            "@attr":{"nowplaying":"true"}},
+            {"artist":{"#text":"AC/DC"},"name":"Hells Bells","date":{"uts":"1766192580"}}]}}"##,
         )
         .unwrap();
-        let t = parse_api_response(&json).unwrap().unwrap();
+        let np = parse_api_response(&json).unwrap().unwrap();
+        assert_eq!(np.scrobble_marker.as_deref(), Some("1766192580"));
+        let t = np.track;
         assert_eq!(
             t.artist_url.as_deref(),
             Some("https://www.last.fm/music/AC%2FDC")
@@ -295,6 +369,20 @@ mod tests {
         let json: Value =
             serde_json::from_str(r#"{"recenttracks":{"track":{"name":"x"}}}"#).unwrap();
         assert!(parse_api_response(&json).unwrap().is_none());
+    }
+
+    #[test]
+    fn durations() {
+        assert_eq!(
+            parse_duration_ms(&serde_json::json!("215000")),
+            Some(Duration::from_secs(215))
+        );
+        assert_eq!(
+            parse_duration_ms(&serde_json::json!(215000)),
+            Some(Duration::from_secs(215))
+        );
+        assert_eq!(parse_duration_ms(&serde_json::json!("0")), None);
+        assert_eq!(parse_duration_ms(&Value::Null), None);
     }
 
     #[test]

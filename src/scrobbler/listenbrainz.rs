@@ -3,7 +3,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-use super::{Scrobbler, TrackData, TtlMap, encode_segment, http_agent};
+use super::{NowPlaying, Scrobbler, TrackData, TtlMap, encode_segment, http_agent};
 use crate::config::{Backend, Config};
 
 const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
@@ -197,6 +197,36 @@ impl ListenBrainz {
     }
 }
 
+impl ListenBrainz {
+    /// Time of the newest submitted listen, used to notice a stale "playing now".
+    fn latest_listen_marker(&self) -> Option<String> {
+        let url = format!(
+            "{}/1/user/{}/listens",
+            self.api_base_url,
+            encode_segment(&self.username)
+        );
+        let json: Value = self
+            .agent
+            .get(&url)
+            .query("count", "1")
+            .call()
+            .ok()?
+            .into_json()
+            .ok()?;
+        let at = &json["payload"]["listens"][0]["listened_at"];
+        at.as_i64().map(|t| t.to_string())
+    }
+}
+
+/// Track length from a listen's additional_info (`duration_ms`, or `duration` in seconds).
+fn listen_duration(info: &Value) -> Option<Duration> {
+    let d = info["duration_ms"]
+        .as_u64()
+        .map(Duration::from_millis)
+        .or_else(|| info["duration"].as_u64().map(Duration::from_secs))?;
+    (!d.is_zero()).then_some(d)
+}
+
 impl Scrobbler for ListenBrainz {
     fn name(&self) -> &'static str {
         "ListenBrainz"
@@ -206,7 +236,7 @@ impl Scrobbler for ListenBrainz {
         "listenbrainz"
     }
 
-    fn now_playing(&mut self) -> Result<Option<TrackData>> {
+    fn now_playing(&mut self) -> Result<Option<NowPlaying>> {
         let url = format!(
             "{}/1/user/{}/playing-now",
             self.api_base_url,
@@ -239,7 +269,7 @@ impl Scrobbler for ListenBrainz {
         } else {
             urls.album.unwrap_or_else(|| "Unknown".into())
         };
-        Ok(Some(TrackData {
+        let track = TrackData {
             name: if track.is_empty() {
                 "Unknown".into()
             } else {
@@ -255,6 +285,11 @@ impl Scrobbler for ListenBrainz {
             artist_url: urls.artist_url,
             album_url: urls.album_url,
             image_url: urls.image_url,
+        };
+        Ok(Some(NowPlaying {
+            track,
+            duration: listen_duration(info),
+            scrobble_marker: self.latest_listen_marker(),
         }))
     }
 
@@ -328,6 +363,23 @@ mod tests {
             Some("https://i.ytimg.com/vi/abc_-1/maxresdefault.jpg")
         );
         assert!(t("https://open.spotify.com/track/123").is_none());
+    }
+
+    #[test]
+    fn listen_durations() {
+        assert_eq!(
+            listen_duration(&serde_json::json!({"duration_ms": 215000})),
+            Some(Duration::from_secs(215))
+        );
+        assert_eq!(
+            listen_duration(&serde_json::json!({"duration": 215})),
+            Some(Duration::from_secs(215))
+        );
+        assert_eq!(
+            listen_duration(&serde_json::json!({"duration_ms": 0})),
+            None
+        );
+        assert_eq!(listen_duration(&Value::Null), None);
     }
 
     #[test]

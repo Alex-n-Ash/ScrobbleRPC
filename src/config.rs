@@ -55,6 +55,9 @@ pub struct Config {
     pub show_album_cover: bool,
     pub discord_app_id: String,
     pub poll_interval_secs: u64,
+    /// Ignore a "now playing" track that hasn't changed and had no new scrobbles for this
+    /// long, when the service doesn't know the track's length. 0 = never.
+    pub stale_after_minutes: u64,
 }
 
 impl Default for Config {
@@ -75,6 +78,7 @@ impl Default for Config {
             show_album_cover: true,
             discord_app_id: DEFAULT_DISCORD_APP_ID.to_owned(),
             poll_interval_secs: 16,
+            stale_after_minutes: 15,
         }
     }
 }
@@ -130,6 +134,11 @@ discord_app_id = "1108588077900898414"
 
 # How often to check for the current track, in seconds (minimum 5)
 poll_interval_secs = 16
+
+# Last.fm and ListenBrainz can keep showing a track as "now playing" long after you pause
+# or stop. ScrobbleRPC hides it once it has run past its length (when known), or after
+# this many minutes with no new scrobbles. 0 = never hide.
+stale_after_minutes = 15
 "#;
 
 pub fn config_dir() -> PathBuf {
@@ -246,7 +255,7 @@ mod tests {
             "instance_base_url":"https://lb.example.org","instance_api_base_url":"https://api.lb.example.org",
             "share_username":true,"clickable_links":true,"hide_with_spotify":true,"status_display":"artist",
             "use_listening_status":false,"missing_art":"logo","show_logo":true,"show_album_cover":true,
-            "discord_app_id":"1108588077900898414","poll_interval_secs":16}"#;
+            "discord_app_id":"1108588077900898414","poll_interval_secs":16,"stale_after_minutes":15}"#;
         let cfg: Config = serde_json::from_str(json).unwrap();
         assert_eq!(cfg.backend, Backend::ListenbrainzCompatible);
         assert_eq!(cfg.status_display, StatusDisplay::Artist);

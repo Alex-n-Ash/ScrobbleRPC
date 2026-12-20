@@ -257,6 +257,14 @@
           <span class="hint">How often to check what you're playing. 16 seconds matches the original plugin; going much lower risks rate limits.</span>
         </label>
         <label class="field">
+          <span class="label-text">Hide a stuck track after</span>
+          <div class="input-wrap" style="max-width:180px">
+            <input class="input mono" id="stale-minutes" type="number" min="0" max="1440" step="1" style="padding-left:12px">
+            <span class="input-suffix mono">minutes</span>
+          </div>
+          <span class="hint">Last.fm and ListenBrainz can keep a track as "now playing" for hours after you pause or stop. ScrobbleRPC hides it once it has run past its length (when known), or after this long with no new scrobbles. 0 never hides it.</span>
+        </label>
+        <label class="field">
           <span class="label-text">Discord application ID</span>
           <input class="input mono" id="app-id" type="text" inputmode="numeric" spellcheck="false" placeholder="1108588077900898414">
           <span class="hint">Its name is what Discord shows after "Playing". To use your own, create an application in the Discord Developer Portal and upload art assets named <span class="mono">lastfm-small</span>, <span class="mono">lastfm-large</span>, <span class="mono">listenbrainz-small</span>, <span class="mono">listenbrainz-large</span> and <span class="mono">placeholder</span>.</span>
@@ -311,7 +319,7 @@ const field = {
   statusDisplay: $("#status-display"), useListening: $("#use-listening"), hideSpotify: $("#hide-spotify"),
   showCover: $("#show-cover"), missingArt: $("#missing-art"), showLogo: $("#show-logo"),
   clickable: $("#clickable-links"), share: $("#share-username"),
-  autostart: $("#autostart"), poll: $("#poll-interval"), appId: $("#app-id"),
+  autostart: $("#autostart"), poll: $("#poll-interval"), stale: $("#stale-minutes"), appId: $("#app-id"),
 };
 
 function fill(cfg, autostart) {
@@ -330,6 +338,7 @@ function fill(cfg, autostart) {
   setSwitch(field.share, cfg.share_username);
   setSwitch(field.autostart, autostart);
   field.poll.value = cfg.poll_interval_secs;
+  field.stale.value = cfg.stale_after_minutes;
   field.appId.value = cfg.discord_app_id === DEFAULT_APP_ID ? "" : cfg.discord_app_id;
 }
 
@@ -350,6 +359,7 @@ function read() {
     show_album_cover: isOn(field.showCover),
     discord_app_id: field.appId.value.trim() || DEFAULT_APP_ID,
     poll_interval_secs: Math.max(5, Math.min(600, parseInt(field.poll.value, 10) || 16)),
+    stale_after_minutes: (() => { const v = parseInt(field.stale.value, 10); return Number.isNaN(v) ? 15 : Math.max(0, Math.min(1440, v)); })(),
   };
 }
 
@@ -371,7 +381,9 @@ function validate(cfg) {
 
 function isDirty() {
   if (!saved) return false;
-  return JSON.stringify(read()) !== JSON.stringify(saved) || isOn(field.autostart) !== autostartSaved;
+  const now = read();
+  const changed = Object.keys(now).some((k) => now[k] !== saved[k]);
+  return changed || isOn(field.autostart) !== autostartSaved;
 }
 
 function update() {

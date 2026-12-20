@@ -26,13 +26,24 @@ pub struct TrackData {
     pub service_name: Option<String>,
 }
 
+/// What a backend reports while something is playing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NowPlaying {
+    pub track: TrackData,
+    /// Track length, if the service knows it
+    pub duration: Option<Duration>,
+    /// Anything that changes when a new scrobble is recorded (e.g. the time of the
+    /// latest scrobble). Used to notice a "now playing" that has gone stale.
+    pub scrobble_marker: Option<String>,
+}
+
 pub trait Scrobbler: Send {
     /// Display name, e.g. "Last.FM"
     fn name(&self) -> &'static str;
     /// Short id used for the Discord art asset names, e.g. "lastfm"
     fn id(&self) -> &'static str;
     /// The currently playing track, or `None` if nothing is playing.
-    fn now_playing(&mut self) -> Result<Option<TrackData>>;
+    fn now_playing(&mut self) -> Result<Option<NowPlaying>>;
     fn user_url(&self) -> String;
 }
 

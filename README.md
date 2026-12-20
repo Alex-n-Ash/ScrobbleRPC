@@ -19,7 +19,9 @@ ScrobbleRPC is a port of the [MusicRichPresence](https://github.com/Equicord/Equ
 - **Double-click** it, or use **Settings** in the flyout, for the settings window.
 - **Right-click** it for a short menu (open, settings, pause, quit).
 
-Settings are stored in `%APPDATA%\ScrobbleRPC\config.toml`, and the log is next to it in `scrobblerpc.log`. The file can also be edited by hand; changes are picked up automatically.
+Closing the settings window leaves ScrobbleRPC running in the tray. To stop it and clear your presence, use **Quit** in the flyout or the right-click menu.
+
+Settings are stored in `%APPDATA%\ScrobbleRPC\config.toml`. The log is next to it in `scrobblerpc.log`, with the previous run's log in `scrobblerpc.previous.log`. The file can also be edited by hand; changes are picked up automatically.
 
 Requires Windows 10 or 11 with the Microsoft Edge WebView2 runtime, which is preinstalled on Windows 11 and on up-to-date Windows 10.
 
@@ -39,6 +41,8 @@ Requires Windows 10 or 11 with the Microsoft Edge WebView2 runtime, which is pre
 | Hide if you have any other activity | ❌ Discord doesn't tell outside apps about your other activities |
 
 New in the tray app: start with Windows, pause, refresh now, an adjustable polling interval, and a "Test connection" button.
+
+ScrobbleRPC also hides a track that is stuck on "now playing". Last.fm and ListenBrainz often keep a track marked as playing long after you pause or stop, and the plugin would keep showing it. ScrobbleRPC hides the track once it has run past its length, when the service knows it, or after 15 minutes with no new scrobbles. A song on repeat counts as new scrobbles, so it keeps showing. The timeout can be changed under **Settings → Advanced**.
 
 ### Using your own Discord application
 
