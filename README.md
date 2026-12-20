@@ -2,7 +2,7 @@
 
 Show what you're scrobbling on **Last.fm** or **ListenBrainz** as your Discord Rich Presence, from a small Windows tray app. No modded Discord client is needed.
 
-ScrobbleRPC is a standalone port of the [MusicRichPresence](https://github.com/Equicord/Equicord/tree/main/src/plugins/musicRichPresence) Equicord/Vencord plugin. Instead of injecting the activity inside Discord, it talks to the normal Discord desktop app over its local RPC pipe, the same way games do.
+ScrobbleRPC is a port of the [MusicRichPresence](https://github.com/Equicord/Equicord/tree/main/src/plugins/musicRichPresence) plugin from Equicord, which is a fork of Vencord. All credit for the original goes to its authors (see [Credits](#credits)). The plugin sets the activity from inside a modded Discord client. ScrobbleRPC runs as its own program and sends the activity to the normal Discord desktop app over Discord's local RPC connection, the way games do.
 
 <p>
   <img src="docs/flyout.png" alt="Tray flyout showing the current track" width="300">
@@ -11,7 +11,7 @@ ScrobbleRPC is a standalone port of the [MusicRichPresence](https://github.com/E
 
 ## Using it
 
-1. Run `scrobblerpc.exe`. The first time, the settings window opens.
+1. Download `scrobblerpc.exe` from the [latest release](https://github.com/Alex-n-Ash/ScrobbleRPC/releases/latest) and run it. There's no installer. The first time, the settings window opens.
 2. Pick your scrobbler, enter your username and click **Save settings**.
 3. Keep Discord open. Your presence appears within a few seconds.
 
@@ -78,6 +78,25 @@ Building and testing on Linux also needs `libgtk-3-dev`, `libwebkit2gtk-4.1-dev`
 
 The UI uses Instrument Sans, Red Hat Text and Spline Sans Mono (SIL Open Font License, `ui/fonts/LICENSE-OFL.txt`), Material Symbols icons (Apache 2.0, `ui/LICENSE-material-symbols.txt`) and the [Catppuccin](https://catppuccin.com) Mocha palette.
 
+## Credits
+
+ScrobbleRPC wouldn't exist without the MusicRichPresence plugin and the people who wrote it:
+
+- **rini**
+- **V** ([Vendicated](https://github.com/Vendicated)), creator of Vencord
+- **angelcube**
+- **RuiNtD**
+- **blahaj.zip**
+- **archer_uwu**
+
+The plugin's main file carries the copyright notice "Copyright (c) 2022 Sofia Lima", and its other files "Vendicated and contributors".
+
+The Last.fm and ListenBrainz logic, the page-scraping fallback (including its workaround for Last.fm's anti-spam page), the settings and the activity layout are all ported from their code. ScrobbleRPC also uses the plugin's Discord application (`1108588077900898414`) and its art assets by default.
+
+Thanks as well to the [Vencord](https://github.com/Vendicated/Vencord) and [Equicord](https://github.com/Equicord/Equicord) projects, where the plugin lives.
+
+ScrobbleRPC is an independent project. It isn't affiliated with or endorsed by Vencord, Equicord, Last.fm, ListenBrainz or Discord, so please report ScrobbleRPC problems here rather than to the plugin's authors.
+
 ## License
 
-GPL-3.0-or-later, like the plugin it's based on.
+GPL-3.0-or-later, the same as the plugin it's based on. Copyright of the ported code stays with the original authors.
