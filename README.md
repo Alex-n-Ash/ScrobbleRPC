@@ -50,6 +50,10 @@ The text after "Playing" / "Listening to" is the name of the Discord application
 
 ## Building
 
+Every push is built on a Windows runner by GitHub Actions: download `scrobblerpc-windows-x64` from the run's artifacts. Pushing a tag such as `v0.1.0` also publishes the exe as a GitHub release.
+
+To build locally:
+
 ```bash
 cargo build --release
 ```
