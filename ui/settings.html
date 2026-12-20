@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScrobbleRPC Settings</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { display: grid; grid-template-columns: 200px 1fr; }
+
+  nav {
+    background: var(--mantle);
+    border-right: 1px solid var(--surface1);
+    padding: 16px 12px 12px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 4px 16px; }
+  .brand .version { font-family: var(--font-mono); font-size: 11px; color: var(--subtle); }
+  .tab {
+    display: flex; align-items: center; gap: 10px;
+    height: 38px; padding: 0 12px;
+    border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--muted);
+    text-align: left; font-weight: 600;
+    transition: background var(--ease), color var(--ease);
+  }
+  .tab:hover { background: var(--surface0); color: var(--text); }
+  .tab[aria-selected="true"] { background: var(--maroon-container); color: var(--on-maroon-container); border-color: rgba(235,160,172,.4); }
+  .tab[aria-selected="true"] .icon { color: var(--maroon); }
+  .nav-status { margin-top: auto; padding: 12px 4px 0; border-top: 1px solid var(--surface1); display: flex; flex-direction: column; gap: 4px; }
+  .nav-status .row { gap: 6px; }
+
+  .content { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .panels { flex: 1; overflow-y: auto; padding: 20px 24px; }
+  .panel { display: flex; flex-direction: column; gap: 16px; max-width: 560px; }
+  .panel-head { display: flex; flex-direction: column; gap: 2px; }
+  .panel-head p { color: var(--muted); font-size: 12px; line-height: 17px; }
+  .group { display: flex; flex-direction: column; gap: 8px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+  .action-card { display: flex; align-items: center; gap: 12px; }
+  .action-card p { color: var(--muted); font-size: 12px; line-height: 17px; }
+
+  .actions {
+    display: flex; align-items: center; gap: 8px;
+    padding: 12px 24px;
+    border-top: 1px solid var(--surface1);
+  }
+  #dirty { font-size: 12px; color: var(--yellow); }
+
+  /* Discord preview */
+  .preview { display: flex; flex-direction: column; gap: 10px; }
+  .preview-head { display: flex; align-items: center; justify-content: space-between; }
+  .activity { display: flex; gap: 12px; align-items: center; }
+  .activity .art { width: 72px; height: 72px; position: relative; overflow: visible; }
+  .activity .art > img { border-radius: 8px; }
+  .activity .art.dim > img { opacity: .25; }
+  .badge {
+    position: absolute; right: -5px; bottom: -5px;
+    width: 24px; height: 24px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: var(--maroon); color: var(--on-maroon);
+    border: 3px solid var(--crust);
+    font: 700 9px/1 var(--font-head);
+  }
+  .activity .meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 12px; line-height: 17px; }
+  #pv-title { font: 600 13px/18px var(--font-body); color: var(--text); }
+  #pv-title.link, #pv-state.link { color: var(--blue); }
+  #pv-state, #pv-album { color: var(--subtext1); }
+  .pv-button { width: 100%; }
+  .member {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 10px; border-radius: 8px; background: var(--mantle);
+  }
+  .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--surface1); color: var(--muted); flex: none; }
+  .member .name { font-weight: 600; font-size: 13px; line-height: 16px; }
+  .member .sub { font-size: 12px; line-height: 15px; color: var(--muted); }
+  .member .sub strong { font-weight: 600; color: var(--subtext1); }
+  .note { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; line-height: 17px; color: var(--muted); }
+  .note .icon { color: var(--blue); margin-top: -1px; }
+</style>
+</head>
+<body>
+  <nav aria-label="Settings sections">
+    <div class="brand">
+      <span class="app-mark"><i data-icon="music_note" class="sm"></i></span>
+      <div class="col" style="gap:0">
+        <h1>ScrobbleRPC</h1>
+        <span class="version" id="version"></span>
+      </div>
+    </div>
+    <button class="tab" role="tab" aria-selected="true" data-panel="connection"><i data-icon="podcasts" class="sm"></i>Connection</button>
+    <button class="tab" role="tab" aria-selected="false" data-panel="presence"><i data-icon="tune" class="sm"></i>Presence</button>
+    <button class="tab" role="tab" aria-selected="false" data-panel="artwork"><i data-icon="album" class="sm"></i>Artwork &amp; Links</button>
+    <button class="tab" role="tab" aria-selected="false" data-panel="startup"><i data-icon="desktop_windows" class="sm"></i>Advanced</button>
+
+    <div class="nav-status">
+      <span class="overline">Discord</span>
+      <div class="row" id="nav-discord"><span class="dot"></span><span class="mono toned ellipsis" id="nav-discord-text">Checking…</span></div>
+      <span class="overline" style="margin-top:8px">Scrobbler</span>
+      <div class="row" id="nav-status"><span class="dot"></span><span class="small toned ellipsis" id="nav-status-text">Starting…</span></div>
+    </div>
+  </nav>
+
+  <div class="content">
+    <div class="panels">
+      <!-- Connection -->
+      <section class="panel" id="panel-connection">
+        <div class="panel-head">
+          <h2>Scrobbler connection</h2>
+          <p>Choose where ScrobbleRPC reads your currently playing track from.</p>
+        </div>
+        <label class="field">
+          <span class="label-text">Scrobbler backend</span>
+          <select class="input" id="backend">
+            <option value="lastfm">Last.FM</option>
+            <option value="listenbrainz">ListenBrainz</option>
+            <option value="listenbrainz-compatible">ListenBrainz compatible (self-hosted)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="label-text">Username</span>
+          <input class="input" id="username" type="text" spellcheck="false" autocomplete="off" placeholder="Your scrobbler username">
+        </label>
+
+        <div class="group" id="group-lastfm">
+          <label class="field">
+            <span class="label-text">Last.fm API key <span class="subtle" style="font-weight:400">(optional)</span></span>
+            <div class="input-wrap">
+              <i data-icon="key" class="sm"></i>
+              <input class="input mono" id="api-key" type="password" spellcheck="false" autocomplete="off" placeholder="32 character key">
+              <button class="icon-btn" id="show-key" type="button" title="Show key" aria-label="Show key"><i data-icon="visibility" class="sm"></i></button>
+            </div>
+            <span class="hint">Without a key, ScrobbleRPC reads your public Last.fm profile page instead, which is less reliable.</span>
+          </label>
+          <article class="card action-card">
+            <div class="grow">
+              <h3>Need an API key?</h3>
+              <p>Create a free one on Last.fm. Set any application name and description and leave the rest blank.</p>
+            </div>
+            <button class="btn small" type="button" id="create-key">Create key <i data-icon="open_in_new" class="sm"></i></button>
+          </article>
+        </div>
+
+        <div class="group" id="group-custom">
+          <div class="two">
+            <label class="field">
+              <span class="label-text">Instance URL</span>
+              <input class="input" id="instance-url" type="url" spellcheck="false" placeholder="https://listen.example.org">
+            </label>
+            <label class="field">
+              <span class="label-text">Instance API URL</span>
+              <input class="input" id="instance-api-url" type="url" spellcheck="false" placeholder="https://api.listen.example.org">
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Presence -->
+      <section class="panel" id="panel-presence" hidden>
+        <div class="panel-head">
+          <h2>Presence &amp; visibility</h2>
+          <p>Control how your track appears on your Discord profile and in the member list.</p>
+        </div>
+
+        <div class="well preview">
+          <div class="preview-head">
+            <span class="label" id="pv-header">Playing Music</span>
+            <span class="mono subtle">Preview</span>
+          </div>
+          <div class="activity">
+            <div class="art" id="pv-art"></div>
+            <div class="meta">
+              <span id="pv-title" class="ellipsis"></span>
+              <span id="pv-state" class="ellipsis"></span>
+              <span id="pv-album" class="ellipsis"></span>
+            </div>
+          </div>
+          <button class="btn small pv-button" id="pv-button" type="button" tabindex="-1">Profile</button>
+          <div class="member">
+            <span class="avatar"><i data-icon="person" class="sm"></i></span>
+            <div class="col" style="gap:1px;min-width:0">
+              <span class="name ellipsis" id="pv-member-name">you</span>
+              <span class="sub ellipsis" id="pv-member-sub"></span>
+            </div>
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="label-text">Member list display</span>
+          <select class="input" id="status-display">
+            <option value="off">Application name</option>
+            <option value="artist">Artist name</option>
+            <option value="track">Track name</option>
+          </select>
+        </label>
+
+        <div class="toggle-row" data-for="use-listening">
+          <div class="grow"><div class="title">Use "Listening to" status</div><div class="desc">Show "Listening to" instead of "Playing" in Discord.</div></div>
+          <button class="switch" id="use-listening" role="switch" aria-checked="false" aria-label='Use "Listening to" status'></button>
+        </div>
+        <div class="toggle-row" data-for="hide-spotify">
+          <div class="grow"><div class="title">Hide while Spotify is running</div><div class="desc">Spotify shows its own presence, so step aside to avoid two music statuses.</div></div>
+          <button class="switch" id="hide-spotify" role="switch" aria-checked="true" aria-label="Hide while Spotify is running"></button>
+        </div>
+
+        <p class="note"><i data-icon="info" class="sm"></i><span>The name after "Playing" / "Listening to" is the name of the Discord application. Outside a modded client it can't change per track. You can use your own application under Advanced.</span></p>
+      </section>
+
+      <!-- Artwork & links -->
+      <section class="panel" id="panel-artwork" hidden>
+        <div class="panel-head">
+          <h2>Artwork &amp; profile links</h2>
+          <p>Cover art, the scrobbler badge and clickable links.</p>
+        </div>
+        <div class="toggle-row" data-for="show-cover">
+          <div class="grow"><div class="title">Show album cover</div><div class="desc">Turn off to always show a placeholder, e.g. if your music has art you'd rather not share.</div></div>
+          <button class="switch" id="show-cover" role="switch" aria-checked="true" aria-label="Show album cover"></button>
+        </div>
+        <label class="field">
+          <span class="label-text">When album art is missing</span>
+          <select class="input" id="missing-art">
+            <option value="logo">Show the large scrobbler logo</option>
+            <option value="placeholder">Show a generic placeholder</option>
+          </select>
+        </label>
+        <div class="toggle-row" data-for="show-logo">
+          <div class="grow"><div class="title">Show scrobbler logo</div><div class="desc">Small Last.fm or ListenBrainz badge on the cover art.</div></div>
+          <button class="switch" id="show-logo" role="switch" aria-checked="true" aria-label="Show scrobbler logo"></button>
+        </div>
+        <div class="toggle-row" data-for="clickable-links">
+          <div class="grow"><div class="title">Clickable links</div><div class="desc">Make the track, artist and album names link to the scrobbler.</div></div>
+          <button class="switch" id="clickable-links" role="switch" aria-checked="true" aria-label="Clickable links"></button>
+        </div>
+        <div class="toggle-row" data-for="share-username">
+          <div class="grow"><div class="title">Show link to scrobbler profile</div><div class="desc">Adds a profile button to your presence.</div></div>
+          <button class="switch" id="share-username" role="switch" aria-checked="false" aria-label="Show link to scrobbler profile"></button>
+        </div>
+      </section>
+
+      <!-- Startup & advanced -->
+      <section class="panel" id="panel-startup" hidden>
+        <div class="panel-head">
+          <h2>Advanced</h2>
+          <p>Background behaviour and the Discord application used for the presence.</p>
+        </div>
+        <div class="toggle-row" data-for="autostart" id="autostart-row">
+          <div class="grow"><div class="title">Start with Windows</div><div class="desc">Launch in the system tray when you sign in.</div></div>
+          <button class="switch" id="autostart" role="switch" aria-checked="false" aria-label="Start with Windows"></button>
+        </div>
+        <label class="field">
+          <span class="label-text">Polling interval</span>
+          <div class="input-wrap" style="max-width:180px">
+            <input class="input mono" id="poll-interval" type="number" min="5" max="600" step="1" style="padding-left:12px">
+            <span class="input-suffix mono">seconds</span>
+          </div>
+          <span class="hint">How often to check what you're playing. 16 seconds matches the original plugin; going much lower risks rate limits.</span>
+        </label>
+        <label class="field">
+          <span class="label-text">Discord application ID</span>
+          <input class="input mono" id="app-id" type="text" inputmode="numeric" spellcheck="false" placeholder="1108588077900898414">
+          <span class="hint">Its name is what Discord shows after "Playing". To use your own, create an application in the Discord Developer Portal and upload art assets named <span class="mono">lastfm-small</span>, <span class="mono">lastfm-large</span>, <span class="mono">listenbrainz-small</span>, <span class="mono">listenbrainz-large</span> and <span class="mono">placeholder</span>.</span>
+        </label>
+        <div class="row">
+          <button class="btn small" type="button" id="open-log"><i data-icon="description" class="sm"></i>Open log</button>
+          <button class="btn small" type="button" id="open-folder"><i data-icon="folder_open" class="sm"></i>Open settings folder</button>
+          <button class="btn small" type="button" id="dev-portal">Developer Portal <i data-icon="open_in_new" class="sm"></i></button>
+        </div>
+      </section>
+    </div>
+
+    <div class="actions">
+      <button class="btn" id="test" type="button">Test connection</button>
+      <span class="grow" id="dirty" hidden>Unsaved changes</span>
+      <span class="grow" id="spacer"></span>
+      <button class="btn ghost" id="revert" type="button" disabled>Revert</button>
+      <button class="btn primary" id="save" type="button" disabled>Save settings</button>
+    </div>
+  </div>
+
+<script src="icons.js"></script>
+<script src="common.js"></script>
+<script>
+"use strict";
+renderIcons();
+wireSwitches();
+
+const DEFAULT_APP_ID = "1108588077900898414";
+const SAMPLE_TRACK = {
+  name: "Midnight City", artist: "M83", album: "Hurry Up, We're Dreaming",
+  track_url: "https://www.last.fm/music/M83/_/Midnight+City", artist_url: "https://www.last.fm/music/M83",
+  album_url: null, image_url: null,
+};
+
+let saved = null;       // config as last loaded/saved
+let autostartSaved = false;
+let state = null;       // live worker state
+
+// ---- tabs
+for (const tab of $$(".tab")) {
+  tab.addEventListener("click", () => {
+    for (const t of $$(".tab")) t.setAttribute("aria-selected", t === tab ? "true" : "false");
+    for (const p of $$(".panel")) p.hidden = p.id !== "panel-" + tab.dataset.panel;
+  });
+}
+
+// ---- form <-> config
+const field = {
+  backend: $("#backend"), username: $("#username"), apiKey: $("#api-key"),
+  instanceUrl: $("#instance-url"), instanceApiUrl: $("#instance-api-url"),
+  statusDisplay: $("#status-display"), useListening: $("#use-listening"), hideSpotify: $("#hide-spotify"),
+  showCover: $("#show-cover"), missingArt: $("#missing-art"), showLogo: $("#show-logo"),
+  clickable: $("#clickable-links"), share: $("#share-username"),
+  autostart: $("#autostart"), poll: $("#poll-interval"), appId: $("#app-id"),
+};
+
+function fill(cfg, autostart) {
+  field.backend.value = cfg.backend;
+  field.username.value = cfg.username;
+  field.apiKey.value = cfg.lastfm_api_key;
+  field.instanceUrl.value = cfg.instance_base_url;
+  field.instanceApiUrl.value = cfg.instance_api_base_url;
+  field.statusDisplay.value = cfg.status_display;
+  setSwitch(field.useListening, cfg.use_listening_status);
+  setSwitch(field.hideSpotify, cfg.hide_with_spotify);
+  setSwitch(field.showCover, cfg.show_album_cover);
+  field.missingArt.value = cfg.missing_art;
+  setSwitch(field.showLogo, cfg.show_logo);
+  setSwitch(field.clickable, cfg.clickable_links);
+  setSwitch(field.share, cfg.share_username);
+  setSwitch(field.autostart, autostart);
+  field.poll.value = cfg.poll_interval_secs;
+  field.appId.value = cfg.discord_app_id === DEFAULT_APP_ID ? "" : cfg.discord_app_id;
+}
+
+function read() {
+  return {
+    backend: field.backend.value,
+    username: field.username.value.trim(),
+    lastfm_api_key: field.apiKey.value.trim(),
+    instance_base_url: field.instanceUrl.value.trim().replace(/\/+$/, ""),
+    instance_api_base_url: field.instanceApiUrl.value.trim().replace(/\/+$/, ""),
+    share_username: isOn(field.share),
+    clickable_links: isOn(field.clickable),
+    hide_with_spotify: isOn(field.hideSpotify),
+    status_display: field.statusDisplay.value,
+    use_listening_status: isOn(field.useListening),
+    missing_art: field.missingArt.value,
+    show_logo: isOn(field.showLogo),
+    show_album_cover: isOn(field.showCover),
+    discord_app_id: field.appId.value.trim() || DEFAULT_APP_ID,
+    poll_interval_secs: Math.max(5, Math.min(600, parseInt(field.poll.value, 10) || 16)),
+  };
+}
+
+/** Returns [inputElement, message] for the first problem, or null. */
+function validate(cfg) {
+  if (!cfg.username) return [field.username, "Enter your username", "connection"];
+  if (cfg.backend === "lastfm" && !/^[\w-]{2,15}$/.test(cfg.username) && !cfg.lastfm_api_key)
+    return [field.username, "That doesn't look like a Last.fm username", "connection"];
+  if (cfg.backend === "listenbrainz-compatible") {
+    for (const [el, v] of [[field.instanceUrl, cfg.instance_base_url], [field.instanceApiUrl, cfg.instance_api_base_url]]) {
+      if (!/^https?:\/\/[^\s/]+/i.test(v)) return [el, "Enter both instance URLs, starting with https://", "connection"];
+    }
+  }
+  if (cfg.lastfm_api_key && !/^[0-9a-f]{32}$/i.test(cfg.lastfm_api_key) && cfg.backend === "lastfm")
+    return [field.apiKey, "A Last.fm API key is 32 hexadecimal characters", "connection"];
+  if (!/^\d{5,25}$/.test(cfg.discord_app_id)) return [field.appId, "The application ID is a long number", "startup"];
+  return null;
+}
+
+function isDirty() {
+  if (!saved) return false;
+  return JSON.stringify(read()) !== JSON.stringify(saved) || isOn(field.autostart) !== autostartSaved;
+}
+
+function update() {
+  const cfg = read();
+  $("#group-lastfm").hidden = cfg.backend !== "lastfm";
+  $("#group-custom").hidden = cfg.backend !== "listenbrainz-compatible";
+  field.missingArt.disabled = false;
+  for (const el of $$(".input.invalid")) el.classList.remove("invalid");
+
+  const dirty = isDirty();
+  $("#dirty").hidden = !dirty;
+  $("#spacer").hidden = dirty;
+  $("#save").disabled = !dirty;
+  $("#revert").disabled = !dirty;
+  renderPreview(cfg);
+}
+
+document.addEventListener("input", update);
+document.addEventListener("change", update);
+
+$("#show-key").onclick = () => {
+  const show = field.apiKey.type === "password";
+  field.apiKey.type = show ? "text" : "password";
+  setIcon($("#show-key"), show ? "visibility_off" : "visibility");
+  $("#show-key").title = show ? "Hide key" : "Show key";
+};
+$("#create-key").onclick = () => openUrl("https://www.last.fm/api/account/create");
+$("#dev-portal").onclick = () => openUrl("https://discord.com/developers/applications");
+$("#open-log").onclick = () => send({ cmd: "openLog" });
+$("#open-folder").onclick = () => send({ cmd: "openConfigFolder" });
+
+$("#revert").onclick = () => { fill(saved, autostartSaved); update(); };
+
+$("#save").onclick = () => {
+  const cfg = read();
+  const problem = validate(cfg);
+  if (problem) {
+    const [el, message, panel] = problem;
+    $(`.tab[data-panel="${panel}"]`).click();
+    el.classList.add("invalid");
+    el.focus();
+    toast(message, "err");
+    return;
+  }
+  $("#save").disabled = true;
+  send({ cmd: "save", config: cfg, autostart: isOn(field.autostart) });
+};
+
+$("#test").onclick = () => {
+  const cfg = read();
+  const problem = validate(cfg);
+  if (problem && problem[2] === "connection") {
+    $('.tab[data-panel="connection"]').click();
+    problem[0].classList.add("invalid");
+    toast(problem[1], "err");
+    return;
+  }
+  $("#test").disabled = true;
+  $("#test").textContent = "Testing…";
+  send({ cmd: "test", config: cfg });
+};
+
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && (e.key === "s" || e.key === "S")) { e.preventDefault(); if (!$("#save").disabled) $("#save").click(); }
+});
+
+// ---- preview
+function renderPreview(cfg) {
+  const live = state && state.track;
+  const t = live || SAMPLE_TRACK;
+  const scrobbler = cfg.backend === "lastfm" ? "Last.FM" : "ListenBrainz";
+  const appName = (state && state.app_name) || "Music";
+  const verb = cfg.use_listening_status ? "Listening to" : "Playing";
+
+  $("#pv-header").textContent = `${verb} ${appName}` + (live ? "" : " · sample track");
+  setLinkText($("#pv-title"), t.name, cfg.clickable_links ? t.track_url : null);
+  setLinkText($("#pv-state"), t.artist, cfg.clickable_links ? t.artist_url : null);
+  $("#pv-album").textContent = t.album || "";
+  $("#pv-album").hidden = !t.album;
+
+  const art = $("#pv-art");
+  const hasCover = cfg.show_album_cover && safeUrl(t.image_url);
+  setArt(art, hasCover ? t.image_url : null, cfg.missing_art === "placeholder" || hasCover ? "album" : "graphic_eq");
+  art.classList.toggle("dim", false);
+  if ((hasCover || cfg.missing_art === "placeholder") && cfg.show_logo) {
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.title = scrobbler;
+    badge.textContent = cfg.backend === "lastfm" ? "fm" : "LB";
+    art.appendChild(badge);
+  }
+
+  const btn = $("#pv-button");
+  btn.hidden = !cfg.share_username;
+  btn.textContent = `${scrobbler} Profile`;
+
+  $("#pv-member-name").textContent = cfg.username || "you";
+  const sub = $("#pv-member-sub");
+  sub.textContent = "";
+  const shown = { off: appName, artist: t.artist, track: t.name }[cfg.status_display];
+  sub.append(verb + " ");
+  const strong = document.createElement("strong");
+  strong.textContent = shown;
+  sub.appendChild(strong);
+}
+
+// ---- live state
+function renderState(s) {
+  state = s;
+  $("#version").textContent = "v" + s.version;
+  const d = $("#nav-discord");
+  d.className = "row " + (s.discord_connected ? "tone-ok" : "tone-warn");
+  $("#nav-discord-text").textContent = s.discord_connected ? "IPC connected" : "Not running";
+  $("#nav-discord-text").title = s.discord_user ? "Connected as " + s.discord_user : "";
+  $("#nav-status").className = "row " + toneClass(s.status);
+  $("#nav-status-text").textContent = s.message;
+  $("#nav-status-text").title = s.message;
+  renderPreview(read());
+}
+
+window.app = {
+  receive(msg) {
+    switch (msg.type) {
+      case "config":
+        saved = msg.config;
+        autostartSaved = msg.autostart;
+        $("#autostart-row").hidden = !msg.autostart_supported;
+        fill(saved, autostartSaved);
+        update();
+        break;
+      case "state":
+        renderState(msg.state);
+        break;
+      case "saved":
+        if (msg.ok) {
+          saved = read();
+          autostartSaved = isOn(field.autostart);
+          toast("Settings saved", "ok");
+        } else {
+          toast(msg.error || "Couldn't save settings", "err");
+        }
+        update();
+        break;
+      case "test":
+        $("#test").disabled = false;
+        $("#test").textContent = "Test connection";
+        toast(msg.message, msg.ok ? "ok" : "err");
+        break;
+    }
+  },
+};
+update();
+send({ cmd: "ready" });
+</script>
+</body>
+</html>

@@ -44,7 +44,12 @@ pub fn rgba() -> Vec<u8> {
             let note = if disc > 0.0 { note / disc } else { 0.0 };
             // red (#d51007, Last.fm red) blended with white for the note
             let mix = |bg: f32| (bg * (1.0 - note) + 255.0 * note).round() as u8;
-            px.extend_from_slice(&[mix(213.0), mix(16.0), mix(7.0), (disc * 255.0).round() as u8]);
+            px.extend_from_slice(&[
+                mix(213.0),
+                mix(16.0),
+                mix(7.0),
+                (disc * 255.0).round() as u8,
+            ]);
         }
     }
     px
@@ -52,4 +57,8 @@ pub fn rgba() -> Vec<u8> {
 
 pub fn tray_icon() -> tray_icon::Icon {
     tray_icon::Icon::from_rgba(rgba(), SIZE, SIZE).expect("valid icon")
+}
+
+pub fn window_icon() -> tao::window::Icon {
+    tao::window::Icon::from_rgba(rgba(), SIZE, SIZE).expect("valid icon")
 }

@@ -32,8 +32,16 @@ impl ListenBrainz {
         Self {
             agent: http_agent(),
             username: cfg.username.clone(),
-            base_url: if custom { cfg.instance_base_url.clone() } else { "https://listenbrainz.org".into() },
-            api_base_url: if custom { cfg.instance_api_base_url.clone() } else { "https://api.listenbrainz.org".into() },
+            base_url: if custom {
+                cfg.instance_base_url.clone()
+            } else {
+                "https://listenbrainz.org".into()
+            },
+            api_base_url: if custom {
+                cfg.instance_api_base_url.clone()
+            } else {
+                "https://api.listenbrainz.org".into()
+            },
             cover_art_cache: TtlMap::new(CACHE_TTL),
             metadata_cache: TtlMap::new(CACHE_TTL),
         }
@@ -69,7 +77,12 @@ impl ListenBrainz {
         url
     }
 
-    fn cover_art(&mut self, release: &str, release_group: &str, origin_url: Option<&str>) -> Option<String> {
+    fn cover_art(
+        &mut self,
+        release: &str,
+        release_group: &str,
+        origin_url: Option<&str>,
+    ) -> Option<String> {
         self.cover_art_archive(release, "release")
             .or_else(|| self.cover_art_archive(release_group, "release-group"))
             .or_else(|| origin_url.and_then(youtube_thumbnail))
@@ -105,13 +118,19 @@ impl ListenBrainz {
                 } else {
                     None
                 },
-                artist_url: info["artist_mbids"][0].as_str().map(|a| self.url(&format!("/artist/{a}"))),
+                artist_url: info["artist_mbids"][0]
+                    .as_str()
+                    .map(|a| self.url(&format!("/artist/{a}"))),
                 album: None,
             };
         }
 
         // Otherwise search MusicBrainz: first by ISRC (if present), then by name.
-        let mut name_query = format!("artist:\"{}\" AND recording:\"{}\"", lucene_escape(artist), lucene_escape(track));
+        let mut name_query = format!(
+            "artist:\"{}\" AND recording:\"{}\"",
+            lucene_escape(artist),
+            lucene_escape(track)
+        );
         if !release.is_empty() {
             name_query += &format!(" AND release:\"{}\"", lucene_escape(release));
         }
@@ -135,13 +154,20 @@ impl ListenBrainz {
             };
 
             let releases = metadata["releases"].as_array().cloned().unwrap_or_default();
-            let found = releases.iter().find(|r| r["title"] == release).or(releases.first());
+            let found = releases
+                .iter()
+                .find(|r| r["title"] == release)
+                .or(releases.first());
             let release_id = found.map(|r| s(&r["id"])).unwrap_or_default();
-            let group_id = found.map(|r| s(&r["release-group"]["id"])).unwrap_or_default();
+            let group_id = found
+                .map(|r| s(&r["release-group"]["id"]))
+                .unwrap_or_default();
 
             let data = TrackUrls {
                 image_url: self.cover_art(&release_id, &group_id, origin_url),
-                track_url: metadata["id"].as_str().map(|id| self.url(&format!("/track/{id}/"))),
+                track_url: metadata["id"]
+                    .as_str()
+                    .map(|id| self.url(&format!("/track/{id}/"))),
                 album_url: if !release_id.is_empty() {
                     Some(self.url(&format!("/release/{release_id}/")))
                 } else if !group_id.is_empty() {
@@ -161,8 +187,12 @@ impl ListenBrainz {
             return data;
         }
 
-        let fallback = TrackUrls { image_url: origin_url.and_then(youtube_thumbnail), ..Default::default() };
-        self.metadata_cache.insert(queries.pop().unwrap(), fallback.clone());
+        let fallback = TrackUrls {
+            image_url: origin_url.and_then(youtube_thumbnail),
+            ..Default::default()
+        };
+        self.metadata_cache
+            .insert(queries.pop().unwrap(), fallback.clone());
         fallback
     }
 }
@@ -177,7 +207,11 @@ impl Scrobbler for ListenBrainz {
     }
 
     fn now_playing(&mut self) -> Result<Option<TrackData>> {
-        let url = format!("{}/1/user/{}/playing-now", self.api_base_url, encode_segment(&self.username));
+        let url = format!(
+            "{}/1/user/{}/playing-now",
+            self.api_base_url,
+            encode_segment(&self.username)
+        );
         let json: Value = self
             .agent
             .get(&url)
@@ -192,13 +226,25 @@ impl Scrobbler for ListenBrainz {
         }
 
         let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-        let (track, artist, release) = (s(&meta["track_name"]), s(&meta["artist_name"]), s(&meta["release_name"]));
+        let (track, artist, release) = (
+            s(&meta["track_name"]),
+            s(&meta["artist_name"]),
+            s(&meta["release_name"]),
+        );
         let info = &meta["additional_info"];
         let urls = self.urls(info, &track, &artist, &release);
 
-        let album = if !release.is_empty() { release } else { urls.album.unwrap_or_else(|| "Unknown".into()) };
+        let album = if !release.is_empty() {
+            release
+        } else {
+            urls.album.unwrap_or_else(|| "Unknown".into())
+        };
         Ok(Some(TrackData {
-            name: if track.is_empty() { "Unknown".into() } else { track },
+            name: if track.is_empty() {
+                "Unknown".into()
+            } else {
+                track
+            },
             artist,
             album,
             service_name: info["music_service_name"]
@@ -231,9 +277,16 @@ fn lucene_escape(s: &str) -> String {
 
 /// Thumbnail for a YouTube video URL, used when a track has no cover art.
 fn youtube_thumbnail(origin: &str) -> Option<String> {
-    let with_scheme = if origin.contains("://") { origin.to_owned() } else { format!("https://{}", origin.trim_start_matches("//")) };
+    let with_scheme = if origin.contains("://") {
+        origin.to_owned()
+    } else {
+        format!("https://{}", origin.trim_start_matches("//"))
+    };
     let u = url::Url::parse(&with_scheme).ok()?;
-    let host = u.host_str()?.trim_start_matches("www.").trim_start_matches("m.");
+    let host = u
+        .host_str()?
+        .trim_start_matches("www.")
+        .trim_start_matches("m.");
     let mut segs = u.path_segments()?.filter(|s| !s.is_empty());
 
     let id = match host {
@@ -245,7 +298,11 @@ fn youtube_thumbnail(origin: &str) -> Option<String> {
         },
         _ => return None,
     };
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
         return None;
     }
     Some(format!("https://i.ytimg.com/vi/{id}/maxresdefault.jpg"))
@@ -258,9 +315,18 @@ mod tests {
     #[test]
     fn youtube() {
         let t = |u| youtube_thumbnail(u);
-        assert_eq!(t("https://www.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(), Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"));
-        assert_eq!(t("https://youtu.be/dQw4w9WgXcQ?t=1").as_deref(), Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"));
-        assert_eq!(t("music.youtube.com/watch?v=abc_-1").as_deref(), Some("https://i.ytimg.com/vi/abc_-1/maxresdefault.jpg"));
+        assert_eq!(
+            t("https://www.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(),
+            Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg")
+        );
+        assert_eq!(
+            t("https://youtu.be/dQw4w9WgXcQ?t=1").as_deref(),
+            Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg")
+        );
+        assert_eq!(
+            t("music.youtube.com/watch?v=abc_-1").as_deref(),
+            Some("https://i.ytimg.com/vi/abc_-1/maxresdefault.jpg")
+        );
         assert!(t("https://open.spotify.com/track/123").is_none());
     }
 

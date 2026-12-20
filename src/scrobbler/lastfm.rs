@@ -26,7 +26,7 @@ impl LastFm {
         }
     }
 
-    fn from_api(&mut self) -> Result<Option<Option<TrackData>>> {
+    fn fetch_from_api(&mut self) -> Result<Option<Option<TrackData>>> {
         let res = self
             .agent
             .get("https://ws.audioscrobbler.com/2.0/")
@@ -56,7 +56,10 @@ impl LastFm {
         if !is_valid_username(&self.username) {
             bail!("Invalid Last.fm username");
         }
-        let url = format!("https://www.last.fm/user/{}/partial/recenttracks", encode_segment(&self.username));
+        let url = format!(
+            "https://www.last.fm/user/{}/partial/recenttracks",
+            encode_segment(&self.username)
+        );
 
         // Last.fm's anti-spam serves an error page (with HTTP status 600) about half the time.
         // Sending these browser cookies (even without a logged in session) avoids it.
@@ -96,7 +99,7 @@ impl Scrobbler for LastFm {
 
     fn now_playing(&mut self) -> Result<Option<TrackData>> {
         if !self.api_key.is_empty() && !self.api_key_unusable {
-            match self.from_api()? {
+            match self.fetch_from_api()? {
                 Some(track) => return Ok(track),
                 None => {
                     log::warn!("Last.fm API key is unusable, falling back to scraping");
@@ -108,12 +111,18 @@ impl Scrobbler for LastFm {
     }
 
     fn user_url(&self) -> String {
-        format!("https://www.last.fm/user/{}", encode_segment(&self.username))
+        format!(
+            "https://www.last.fm/user/{}",
+            encode_segment(&self.username)
+        )
     }
 }
 
 fn is_valid_username(name: &str) -> bool {
-    (2..=15).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    (2..=15).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 fn music_url(path: &[&str]) -> String {
@@ -127,14 +136,22 @@ fn parse_api_response(json: &Value) -> Result<Option<TrackData>> {
     }
     let tracks = &json["recenttracks"]["track"];
     // a single track may come as an object instead of an array
-    let track = if tracks.is_array() { &tracks[0] } else { tracks };
+    let track = if tracks.is_array() {
+        &tracks[0]
+    } else {
+        tracks
+    };
 
     if track["@attr"]["nowplaying"] != "true" {
         return Ok(None);
     }
 
     let text = |v: &Value| v["#text"].as_str().unwrap_or_default().to_owned();
-    let name = track["name"].as_str().filter(|s| !s.is_empty()).unwrap_or("Unknown").to_owned();
+    let name = track["name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Unknown")
+        .to_owned();
     let artist = text(&track["artist"]);
     let album = text(&track["album"]);
     let image_url = track["image"]
@@ -147,7 +164,11 @@ fn parse_api_response(json: &Value) -> Result<Option<TrackData>> {
         track_url: track["url"].as_str().map(str::to_owned),
         artist_url: (!artist.is_empty()).then(|| music_url(&[&artist])),
         album_url: (!album.is_empty()).then(|| music_url(&[&artist, &album])),
-        artist: if artist.is_empty() { "Unknown".to_owned() } else { artist },
+        artist: if artist.is_empty() {
+            "Unknown".to_owned()
+        } else {
+            artist
+        },
         name,
         album,
         image_url,
@@ -159,11 +180,13 @@ fn parse_recent_tracks_html(html: &str) -> Result<Option<TrackData>> {
     let sel = |s: &str| Selector::parse(s).unwrap();
     let doc = Html::parse_fragment(html);
 
-    let chartlist = doc
-        .select(&sel(".chartlist"))
+    let chartlist = doc.select(&sel(".chartlist")).next().ok_or_else(|| {
+        anyhow!("didn't find the chartlist on the Last.fm page (profile private or rate limited?)")
+    })?;
+    let Some(current) = chartlist
+        .select(&sel(".chartlist-row--now-scrobbling"))
         .next()
-        .ok_or_else(|| anyhow!("didn't find the chartlist on the Last.fm page (profile private or rate limited?)"))?;
-    let Some(current) = chartlist.select(&sel(".chartlist-row--now-scrobbling")).next() else {
+    else {
         return Ok(None);
     };
 
@@ -177,7 +200,9 @@ fn parse_recent_tracks_html(html: &str) -> Result<Option<TrackData>> {
     let artist = current.select(&sel(".chartlist-artist a")).next();
     let name = current.select(&sel(".chartlist-name a")).next();
 
-    let attr = |el: Option<scraper::ElementRef>, a: &str| el.and_then(|e| e.attr(a)).unwrap_or_default().to_owned();
+    let attr = |el: Option<scraper::ElementRef>, a: &str| {
+        el.and_then(|e| e.attr(a)).unwrap_or_default().to_owned()
+    };
 
     // Last.fm image sizes: 34s, 64s, 174s, 300x300. Larger ones may make Discord time out.
     let image_url = img.and_then(|i| i.attr("src")).and_then(|src| {
@@ -225,9 +250,18 @@ mod tests {
         assert_eq!(t.name, "One More Time");
         assert_eq!(t.artist, "Daft Punk");
         assert_eq!(t.album, "Discovery");
-        assert_eq!(t.track_url.as_deref(), Some("https://www.last.fm/music/Daft+Punk/_/One+More+Time"));
-        assert_eq!(t.album_url.as_deref(), Some("https://www.last.fm/music/Daft+Punk/Discovery"));
-        assert_eq!(t.image_url.as_deref(), Some("https://lastfm.freetls.fastly.net/i/u/174s/abc123.jpg"));
+        assert_eq!(
+            t.track_url.as_deref(),
+            Some("https://www.last.fm/music/Daft+Punk/_/One+More+Time")
+        );
+        assert_eq!(
+            t.album_url.as_deref(),
+            Some("https://www.last.fm/music/Daft+Punk/Discovery")
+        );
+        assert_eq!(
+            t.image_url.as_deref(),
+            Some("https://lastfm.freetls.fastly.net/i/u/174s/abc123.jpg")
+        );
     }
 
     #[test]
@@ -239,17 +273,27 @@ mod tests {
 
     #[test]
     fn parses_api_response() {
-        let json: Value = serde_json::from_str(r##"{"recenttracks":{"track":[{
+        let json: Value = serde_json::from_str(
+            r##"{"recenttracks":{"track":[{
             "artist":{"#text":"AC/DC"},"name":"Thunderstruck","album":{"#text":"The Razors Edge"},
             "url":"https://www.last.fm/music/AC%2FDC/_/Thunderstruck",
             "image":[{"size":"small","#text":"s.png"},{"size":"large","#text":"l.png"}],
-            "@attr":{"nowplaying":"true"}}]}}"##).unwrap();
+            "@attr":{"nowplaying":"true"}}]}}"##,
+        )
+        .unwrap();
         let t = parse_api_response(&json).unwrap().unwrap();
-        assert_eq!(t.artist_url.as_deref(), Some("https://www.last.fm/music/AC%2FDC"));
-        assert_eq!(t.album_url.as_deref(), Some("https://www.last.fm/music/AC%2FDC/The%20Razors%20Edge"));
+        assert_eq!(
+            t.artist_url.as_deref(),
+            Some("https://www.last.fm/music/AC%2FDC")
+        );
+        assert_eq!(
+            t.album_url.as_deref(),
+            Some("https://www.last.fm/music/AC%2FDC/The%20Razors%20Edge")
+        );
         assert_eq!(t.image_url.as_deref(), Some("l.png"));
 
-        let json: Value = serde_json::from_str(r#"{"recenttracks":{"track":{"name":"x"}}}"#).unwrap();
+        let json: Value =
+            serde_json::from_str(r#"{"recenttracks":{"track":{"name":"x"}}}"#).unwrap();
         assert!(parse_api_response(&json).unwrap().is_none());
     }
 

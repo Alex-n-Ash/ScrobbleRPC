@@ -14,7 +14,7 @@ use crate::config::{Backend, Config};
 pub use lastfm::LastFm;
 pub use listenbrainz::ListenBrainz;
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct TrackData {
     pub name: String,
     pub album: String,
@@ -64,7 +64,10 @@ pub struct TtlMap<K, V> {
 
 impl<K: Eq + Hash, V: Clone> TtlMap<K, V> {
     pub fn new(ttl: Duration) -> Self {
-        Self { ttl, map: HashMap::new() }
+        Self {
+            ttl,
+            map: HashMap::new(),
+        }
     }
 
     pub fn get(&mut self, key: &K) -> Option<V> {

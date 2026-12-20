@@ -160,16 +160,43 @@ pub fn ensure_exists() -> Result<bool> {
 pub fn load() -> Result<Config> {
     let path = config_path();
     let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    let mut cfg: Config = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    let mut cfg: Config =
+        toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
     cfg.username = cfg.username.trim().to_owned();
     cfg.lastfm_api_key = cfg.lastfm_api_key.trim().to_owned();
-    cfg.instance_base_url = cfg.instance_base_url.trim().trim_end_matches('/').to_owned();
-    cfg.instance_api_base_url = cfg.instance_api_base_url.trim().trim_end_matches('/').to_owned();
+    cfg.instance_base_url = cfg
+        .instance_base_url
+        .trim()
+        .trim_end_matches('/')
+        .to_owned();
+    cfg.instance_api_base_url = cfg
+        .instance_api_base_url
+        .trim()
+        .trim_end_matches('/')
+        .to_owned();
     cfg.poll_interval_secs = cfg.poll_interval_secs.max(5);
     if cfg.discord_app_id.trim().is_empty() {
         cfg.discord_app_id = DEFAULT_DISCORD_APP_ID.to_owned();
     }
     Ok(cfg)
+}
+
+/// Saves settings chosen in the settings window. Comments in a hand-edited file are not kept.
+pub fn save(cfg: &Config) -> Result<()> {
+    fs::create_dir_all(config_dir()).context("creating config directory")?;
+    let body = toml::to_string(cfg).context("serializing settings")?;
+    let text = format!(
+        "# ScrobbleRPC settings. Edit them from the tray icon's Settings window,\n\
+         # or here (changes are picked up automatically).\n\
+         # backend: lastfm | listenbrainz | listenbrainz-compatible\n\
+         # status_display: off | artist | track    missing_art: logo | placeholder\n\n{body}"
+    );
+    // Write to a temporary file first so a crash can't leave a half written config.
+    let path = config_path();
+    let tmp = path.with_extension("toml.tmp");
+    fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+    fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
+    Ok(())
 }
 
 pub fn modified_time() -> Option<SystemTime> {
@@ -199,6 +226,31 @@ mod tests {
     fn template_parses_to_defaults() {
         let cfg: Config = toml::from_str(TEMPLATE).unwrap();
         assert_eq!(cfg, Config::default());
+    }
+
+    #[test]
+    fn saved_config_round_trips() {
+        let cfg = Config {
+            username: "bob".into(),
+            backend: Backend::ListenbrainzCompatible,
+            ..Default::default()
+        };
+        let text = toml::to_string(&cfg).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), cfg);
+    }
+
+    #[test]
+    fn parses_settings_window_json() {
+        // Exactly what ui/settings.html sends when saving
+        let json = r#"{"backend":"listenbrainz-compatible","username":"mocha_listener","lastfm_api_key":"",
+            "instance_base_url":"https://lb.example.org","instance_api_base_url":"https://api.lb.example.org",
+            "share_username":true,"clickable_links":true,"hide_with_spotify":true,"status_display":"artist",
+            "use_listening_status":false,"missing_art":"logo","show_logo":true,"show_album_cover":true,
+            "discord_app_id":"1108588077900898414","poll_interval_secs":16}"#;
+        let cfg: Config = serde_json::from_str(json).unwrap();
+        assert_eq!(cfg.backend, Backend::ListenbrainzCompatible);
+        assert_eq!(cfg.status_display, StatusDisplay::Artist);
+        assert!(cfg.problem().is_none());
     }
 
     #[test]

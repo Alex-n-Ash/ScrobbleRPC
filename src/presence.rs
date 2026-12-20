@@ -17,7 +17,14 @@ const DISPLAY_DETAILS: u8 = 2;
 
 pub fn build_activity(cfg: &Config, scrobbler: &dyn Scrobbler, track: &TrackData) -> Value {
     let mut activity = Map::new();
-    activity.insert("type".into(), json!(if cfg.use_listening_status { ACTIVITY_LISTENING } else { ACTIVITY_PLAYING }));
+    activity.insert(
+        "type".into(),
+        json!(if cfg.use_listening_status {
+            ACTIVITY_LISTENING
+        } else {
+            ACTIVITY_PLAYING
+        }),
+    );
     activity.insert(
         "status_display_type".into(),
         json!(match cfg.status_display {
@@ -35,12 +42,18 @@ pub fn build_activity(cfg: &Config, scrobbler: &dyn Scrobbler, track: &TrackData
         Some(image) => {
             assets.insert("large_image".into(), json!(image));
             if cfg.show_logo {
-                assets.insert("small_image".into(), json!(format!("{}-small", scrobbler.id())));
+                assets.insert(
+                    "small_image".into(),
+                    json!(format!("{}-small", scrobbler.id())),
+                );
                 assets.insert("small_text".into(), json!(scrobbler.name()));
             }
         }
         None => {
-            assets.insert("large_image".into(), json!(format!("{}-large", scrobbler.id())));
+            assets.insert(
+                "large_image".into(),
+                json!(format!("{}-large", scrobbler.id())),
+            );
         }
     }
     put_text(&mut assets, "large_text", &track.album);
@@ -131,22 +144,40 @@ mod tests {
 
     #[test]
     fn full_activity() {
-        let cfg = Config { username: "bob".into(), share_username: true, ..Default::default() };
+        let cfg = Config {
+            username: "bob".into(),
+            share_username: true,
+            ..Default::default()
+        };
         let a = build_activity(&cfg, &LastFm::new(&cfg), &track());
         assert_eq!(a["details"], "One More Time");
         assert_eq!(a["state"], "Daft Punk");
         assert_eq!(a["type"], 0);
         assert_eq!(a["status_display_type"], 1);
-        assert_eq!(a["assets"]["large_image"], "https://lastfm.freetls.fastly.net/i/u/174s/abc.jpg");
+        assert_eq!(
+            a["assets"]["large_image"],
+            "https://lastfm.freetls.fastly.net/i/u/174s/abc.jpg"
+        );
         assert_eq!(a["assets"]["small_image"], "lastfm-small");
-        assert_eq!(a["assets"]["large_url"], "https://www.last.fm/music/Daft+Punk/Discovery");
+        assert_eq!(
+            a["assets"]["large_url"],
+            "https://www.last.fm/music/Daft+Punk/Discovery"
+        );
         assert_eq!(a["buttons"][0]["url"], "https://www.last.fm/user/bob");
     }
 
     #[test]
     fn missing_art_and_no_links() {
-        let cfg = Config { clickable_links: false, ..Default::default() };
-        let t = TrackData { image_url: None, album: "".into(), name: "x".into(), ..track() };
+        let cfg = Config {
+            clickable_links: false,
+            ..Default::default()
+        };
+        let t = TrackData {
+            image_url: None,
+            album: "".into(),
+            name: "x".into(),
+            ..track()
+        };
         let a = build_activity(&cfg, &LastFm::new(&cfg), &t);
         assert_eq!(a["assets"]["large_image"], "lastfm-large");
         assert!(a["assets"].get("small_image").is_none());
@@ -157,7 +188,10 @@ mod tests {
 
     #[test]
     fn long_text_is_truncated() {
-        let t = TrackData { name: "a".repeat(300), ..track() };
+        let t = TrackData {
+            name: "a".repeat(300),
+            ..track()
+        };
         let cfg = Config::default();
         let a = build_activity(&cfg, &LastFm::new(&cfg), &t);
         assert_eq!(a["details"].as_str().unwrap().chars().count(), 128);
