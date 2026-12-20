@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScrobbleRPC</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  html, body { height: auto; }
+  body { display: flex; flex-direction: column; }
+  header {
+    display: flex; align-items: center; gap: 10px;
+    padding: 14px 16px 12px;
+    border-bottom: 1px solid var(--surface1);
+  }
+  main { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+  footer {
+    display: flex; align-items: center; gap: 4px;
+    padding: 8px 8px 8px 16px;
+    border-top: 1px solid var(--surface1);
+    background: var(--mantle);
+    border-radius: 0 0 12px 12px;
+  }
+  #status-text { font-size: 12px; line-height: 15px; font-weight: 600; }
+
+  .now { display: flex; flex-direction: column; gap: 10px; }
+  .now-head { display: flex; align-items: center; justify-content: space-between; }
+  .track { display: flex; gap: 12px; align-items: center; min-height: 64px; }
+  .track .meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  #track-name { font: 600 14px/20px var(--font-head); color: var(--text); }
+  #track-name.link { color: var(--text); }
+  #track-artist { color: var(--subtext1); }
+  #track-artist.link { color: var(--subtext1); }
+  #track-album, #track-album.link { color: var(--muted); font-size: 12px; }
+  .meta .link:hover { color: var(--blue); text-decoration: none; }
+  .empty { display: flex; gap: 12px; align-items: center; min-height: 64px; color: var(--muted); }
+  .empty .art { background: var(--crust); border: 1px dashed var(--surface2); }
+
+  .discord-line { display: flex; align-items: center; gap: 8px; padding: 0 2px; font-size: 12px; color: var(--muted); }
+  .toggle-row { padding: 10px 12px; }
+  #user { font-size: 12px; color: var(--muted); }
+  #user strong { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="app-mark"><i data-icon="graphic_eq" class="sm"></i></span>
+    <div class="grow">
+      <h1>ScrobbleRPC</h1>
+      <div class="row" id="status" style="gap:6px">
+        <span class="dot"></span><span id="status-text" class="toned ellipsis">Starting…</span>
+      </div>
+    </div>
+    <button class="icon-btn" id="refresh" title="Refresh now" aria-label="Refresh now"><i data-icon="refresh" class="sm"></i></button>
+    <button class="icon-btn" id="pause" title="Pause presence" aria-label="Pause presence"><i data-icon="pause" class="sm"></i></button>
+  </header>
+
+  <main>
+    <article class="card now" aria-live="polite">
+      <div class="now-head">
+        <span class="overline">Now scrobbling</span>
+        <span class="pill" id="backend">Last.FM</span>
+      </div>
+      <div class="track" id="track" hidden>
+        <div class="art" id="art"></div>
+        <div class="meta">
+          <span id="track-name" class="ellipsis"></span>
+          <span id="track-artist" class="ellipsis"></span>
+          <span id="track-album" class="ellipsis"></span>
+        </div>
+      </div>
+      <div class="empty" id="empty">
+        <div class="art"><i data-icon="music_note" class="lg"></i></div>
+        <p id="empty-text">Nothing playing right now</p>
+      </div>
+    </article>
+
+    <div class="discord-line" id="discord">
+      <span class="dot"></span><span id="discord-text">Looking for Discord…</span>
+    </div>
+
+    <div class="toggle-row" data-for="sw-enabled">
+      <span class="grow title">Show Rich Presence</span>
+      <button class="switch" id="sw-enabled" role="switch" aria-checked="true" aria-label="Show Rich Presence"></button>
+    </div>
+    <div class="toggle-row" data-for="sw-spotify">
+      <span class="grow title">Hide while Spotify is running</span>
+      <button class="switch" id="sw-spotify" role="switch" aria-checked="true" aria-label="Hide while Spotify is running"></button>
+    </div>
+  </main>
+
+  <footer>
+    <span id="user" class="grow ellipsis">User: <strong id="username">—</strong></span>
+    <button class="btn ghost small" id="settings"><i data-icon="settings" class="sm"></i>Settings</button>
+    <button class="btn ghost small danger" id="quit"><i data-icon="power_settings_new" class="sm"></i>Quit</button>
+  </footer>
+
+<script src="icons.js"></script>
+<script src="common.js"></script>
+<script>
+"use strict";
+renderIcons();
+wireSwitches();
+
+let state = null;
+
+$("#refresh").onclick = () => send({ cmd: "refresh" });
+$("#pause").onclick = () => send({ cmd: "setPaused", value: !(state && state.paused) });
+$("#sw-enabled").addEventListener("change", (e) => send({ cmd: "setPaused", value: !isOn(e.target) }));
+$("#sw-spotify").addEventListener("change", (e) => send({ cmd: "setHideWithSpotify", value: isOn(e.target) }));
+$("#settings").onclick = () => send({ cmd: "openSettings" });
+$("#quit").onclick = () => send({ cmd: "quit" });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") send({ cmd: "hide" }); });
+
+function render(s) {
+  state = s;
+  const status = $("#status");
+  status.className = "row " + toneClass(s.status);
+  let text = s.message;
+  if (s.status === "playing") text = "Scrobbling • " + s.poll_interval_secs + "s";
+  $("#status-text").textContent = text;
+  $("#status-text").title = s.message;
+
+  const pause = $("#pause");
+  pause.classList.toggle("active", s.paused);
+  pause.title = s.paused ? "Resume presence" : "Pause presence";
+  pause.setAttribute("aria-label", pause.title);
+  setIcon(pause, s.paused ? "play_arrow" : "pause");
+  setSwitch($("#sw-enabled"), !s.paused);
+  setSwitch($("#sw-spotify"), s.hide_with_spotify);
+
+  $("#backend").textContent = s.scrobbler;
+  $("#username").textContent = s.username || "not set";
+
+  const t = s.track;
+  $("#track").hidden = !t;
+  $("#empty").hidden = !!t;
+  if (t) {
+    setArt($("#art"), t.image_url);
+    setLinkText($("#track-name"), t.name, t.track_url);
+    setLinkText($("#track-artist"), t.artist, t.artist_url);
+    setLinkText($("#track-album"), t.album, t.album_url);
+    $("#track-album").hidden = !t.album;
+  } else {
+    const empty = {
+      idle: "Nothing playing right now",
+      playing: "Nothing playing right now",
+      discord: "Start Discord to show what you're playing",
+      paused: "Rich Presence is paused",
+    };
+    $("#empty-text").textContent = empty[s.status] || s.message;
+  }
+
+  const d = $("#discord");
+  d.className = "discord-line " + (s.discord_connected ? "tone-ok" : "tone-warn");
+  $("#discord-text").textContent = s.discord_connected
+    ? "Discord connected" + (s.discord_user ? " as " + s.discord_user : "")
+    : "Discord not running";
+
+  requestAnimationFrame(() => send({ cmd: "resize", height: Math.ceil(document.body.scrollHeight) }));
+}
+
+window.app = {
+  receive(msg) {
+    if (msg.type === "state") render(msg.state);
+  },
+};
+send({ cmd: "ready" });
+</script>
+</body>
+</html>
